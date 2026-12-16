@@ -1,35 +1,3 @@
-"""
-ingest.py  -  add ANY documents to the chatbot, doing only the new work.
-
-Put files in the  documents/  folder (sub-folders are fine), then run:
-
-    python scripts/ingest.py
-
-Supported: PDF, Word (.docx), PowerPoint (.pptx), Excel (.xlsx), CSV, text (.txt), Markdown (.md)
-
-What it does efficiently:
-  * remembers every file (size, date, fingerprint) -> unchanged files cost nothing
-  * a NEW file is read, split into chunks and embedded
-  * a CHANGED file: only chunks whose text really changed are embedded again
-  * a DELETED file: its chunks are removed, so the bot never answers from removed documents
-  * progress is saved after every batch, so if the quota runs out you just run it again
-
-Options:
-    --status      show what is indexed, do nothing
-    --ocr         read scanned / unreadable PDF pages with Gemini vision (uses API requests,
-                  only for pages that have no usable text; results are saved, never repeated)
-    --force       read every file again (e.g. after adding --ocr, or after an update of this script)
-    --reset       delete the document index and start again
-
-Install once for Word/PowerPoint/Excel files:   pip install python-docx python-pptx openpyxl
-Privacy: chunks of your documents and your questions are sent to the Gemini API
-(for embeddings, answers and optional OCR). Check Google's terms for your plan
-before using confidential company documents.
-
-Settings in .env (all optional): GEMINI_API_KEY, EMBED_MODEL, EMBED_DIMS, DOCS_COLLECTION,
-GEMINI_VISION_MODEL, GEMINI_BACKUP_MODELS
-"""
-
 import argparse
 import csv
 import hashlib
@@ -71,7 +39,6 @@ try:
 except Exception:
     pass
 
-
 # ----------------------------------------------------------------------
 # State (what has been indexed)
 # ----------------------------------------------------------------------
@@ -81,11 +48,9 @@ def load_state():
     except (OSError, json.JSONDecodeError):
         return {}
 
-
 def save_state(state):
     STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
     STATE_FILE.write_text(json.dumps(state, indent=1), encoding="utf-8")
-
 
 def sha1_of(path):
     h = hashlib.sha1()
@@ -93,7 +58,6 @@ def sha1_of(path):
         for block in iter(lambda: f.read(1 << 20), b""):
             h.update(block)
     return h.hexdigest()
-
 
 def scan(state):
     """Return (files, changed, removed). Cheap: compares size and modified time only."""
@@ -111,7 +75,6 @@ def scan(state):
         changed.append(name)
     removed = [n for n in state if n not in files]
     return files, changed, removed
-
 
 # ----------------------------------------------------------------------
 # Reading files -> list of (location, text)
@@ -131,7 +94,6 @@ def rows_to_text(rows):
         return "\n".join(lines)
     return "\n".join(" | ".join(r) for r in rows)
 
-
 def read_text_file(path):
     raw = Path(path).read_bytes()
     for enc in ("utf-8-sig", "utf-16", "cp1252"):
@@ -141,10 +103,8 @@ def read_text_file(path):
             continue
     return raw.decode("utf-8", errors="replace")
 
-
 def extract_txt(path):
     return [("document", read_text_file(path))], []
-
 
 def extract_md(path):
     segs, heading, buf = [], "start", []
@@ -159,7 +119,6 @@ def extract_md(path):
         segs.append((f"section: {heading}", "\n".join(buf)))
     return segs, []
 
-
 def extract_csv(path):
     text = read_text_file(path)
     try:
@@ -168,7 +127,6 @@ def extract_csv(path):
         dialect = csv.excel
     rows = [[c for c in row] for row in csv.reader(text.splitlines(), dialect)]
     return [("rows", rows_to_text(rows))], []
-
 
 def extract_xlsx(path):
     import openpyxl
@@ -182,7 +140,6 @@ def extract_xlsx(path):
             segs.append((f"sheet {ws.title}", text))
     wb.close()
     return segs, []
-
 
 def extract_docx(path):
     import docx
@@ -217,7 +174,6 @@ def extract_docx(path):
     flush()
     return segs, []
 
-
 def extract_pptx(path):
     from pptx import Presentation
     segs = []
@@ -235,13 +191,11 @@ def extract_pptx(path):
             segs.append((f"slide {n}", "\n\n".join(parts)))
     return segs, []
 
-
 UNREADABLE_CHARS = re.compile(r"[\ue000-\uf8ff\ufffd]")      # private-use / replacement characters
 # Broken maths/symbol fonts produce tokens that MIX digits with accented letters ("2ù", "ÿ5").
 # Real text in any language almost never does that, so this is safe for French, German, etc.
 _ACCENT = "\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u017f"
 MIXED_TOKEN = re.compile(rf"[0-9][{_ACCENT}]|[{_ACCENT}][0-9]")
-
 
 def looks_garbled(text):
     if len(UNREADABLE_CHARS.findall(text)) >= 3:
@@ -253,22 +207,18 @@ def looks_garbled(text):
             return True
     return False
 
-
 def page_needs_ocr(text, page):
     if looks_garbled(text):
         return True                                           # broken fonts
     return len(text) < 30 and bool(page.get_images())        # scanned page (picture only)
 
-
 OCR_PROMPT = ("Transcribe ALL the text on this page exactly as printed, in reading order. "
               "Write tables row by row with ' | ' between columns. Do not describe pictures, "
               "do not summarise, do not add comments. Output only the text.")
 
-
 def models_to_try(primary):
     raw = os.getenv("GEMINI_BACKUP_MODELS", "gemini-3.8-flash,gemini-3.5-flash-lite")
     return [primary] + [m.strip() for m in raw.split(",") if m.strip() and m.strip() != primary]
-
 
 def ocr_page(client, page, file_sha, page_no):
     """Read one page with Gemini vision. Results are saved so a page is never paid for twice."""
@@ -291,7 +241,6 @@ def ocr_page(client, page, file_sha, page_no):
             continue
     return ""
 
-
 def extract_pdf(path, ocr=False, client=None, file_sha=""):
     import pymupdf
     segs, need = [], []
@@ -310,7 +259,6 @@ def extract_pdf(path, ocr=False, client=None, file_sha=""):
             segs.append((f"page {i}", text))
     doc.close()
     return segs, need
-
 
 def extract(path, ocr, client, file_sha):
     ext = Path(path).suffix.lower()
@@ -359,7 +307,6 @@ def split_text(text, size=CHUNK_SIZE, overlap=OVERLAP):
         chunks.append(cur)
     return [c.strip() for c in chunks if len(c.strip()) >= MIN_CHUNK]
 
-
 def make_chunks(name, segments):
     title = Path(name).stem.replace("_", " ").replace("-", " ")
     chunks, seen = [], set()
@@ -378,7 +325,6 @@ def make_chunks(name, segments):
             })
     return chunks
 
-
 # ----------------------------------------------------------------------
 # Embedding
 # ----------------------------------------------------------------------
@@ -386,7 +332,6 @@ def normalize(vec):
     vec = [float(v) for v in vec]
     norm = math.sqrt(sum(v * v for v in vec))
     return [v / norm for v in vec] if norm else vec
-
 
 def embed_texts(client, texts, retries=5):
     from google.genai import errors, types
@@ -412,16 +357,13 @@ def embed_texts(client, texts, retries=5):
                 raise
     raise RuntimeError("Gemini is busy. Run the command again in a few minutes.")
 
-
 def get_collection():
     client = chromadb.PersistentClient(path=str(DB_PATH))
     return client.get_or_create_collection(COLLECTION, metadata={"hnsw:space": "cosine"})
 
-
 def batches(items, n):
     for i in range(0, len(items), n):
         yield items[i:i + n]
-
 
 # ----------------------------------------------------------------------
 # Main work
@@ -506,14 +448,12 @@ def ingest_all(client, ocr=False, quiet=False, force=False):
         save_state(state)
     return summary
 
-
 def make_client():
     key = os.getenv("GEMINI_API_KEY")
     if not key:
         sys.exit(f"GEMINI_API_KEY not found in {BASE_DIR / '.env'}")
     from google import genai
     return genai.Client(api_key=key)
-
 
 def main():
     p = argparse.ArgumentParser(description="Add documents to the chatbot")
@@ -555,7 +495,6 @@ def main():
           f"{s['embedded']} chunks embedded, {s['reused']} reused.")
     if s["error"]:
         print("Not finished: run the command again to continue.")
-
 
 if __name__ == "__main__":
     main()
